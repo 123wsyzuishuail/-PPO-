@@ -1,0 +1,114 @@
+<html style="margin:0;padding:0;">
+<title>simple-ppo 项目结构与训练流程导览</title>
+<div style="width:100%;box-sizing:border-box;padding:24px;background:#f8fafc;font-family:'Segoe UI','Microsoft YaHei',sans-serif;color:#1e293b;">
+
+  <h1 style="margin:0 0 4px;font-size:22px;">simple-ppo 项目导览</h1>
+  <p style="margin:0 0 20px;font-size:14px;color:#64748b;">一个面向教学的 PyTorch PPO 实现，核心代码仅 3 个文件、约 1000 行，注释充分</p>
+
+  <!-- ============ 第一部分：项目结构 ============ -->
+  <h2 style="font-size:16px;margin:0 0 12px;border-left:4px solid #2563eb;padding-left:8px;">一、项目结构与模块职责</h2>
+  <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px;">
+
+    <div style="flex:1 1 260px;min-width:260px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;">
+      <div style="font-size:13px;line-height:1.9;font-family:Consolas,monospace;">
+        <div>simple-ppo/</div>
+        <div style="padding-left:14px;">📄 <b>README.md</b> <span style="color:#64748b;">— 先读，特性与超参说明</span></div>
+        <div style="padding-left:14px;">📁 <b>examples/</b> <span style="color:#64748b;">— 两个启动脚本</span></div>
+        <div style="padding-left:28px;">run_cartpole_with_video.py</div>
+        <div style="padding-left:28px;">run_half_cheetah.py</div>
+        <div style="padding-left:14px;">📁 <b>simple_ppo/</b> <span style="color:#64748b;">— 全部核心代码</span></div>
+        <div style="padding-left:28px;color:#0f766e;"><b>main.py</b> · 入口/装配</div>
+        <div style="padding-left:28px;color:#7c3aed;"><b>agent.py</b> · 网络结构</div>
+        <div style="padding-left:28px;color:#b45309;"><b>ppo.py</b> · 算法主体</div>
+        <div style="padding-left:14px;">📁 environment/ <span style="color:#64748b;">— Docker/conda 环境</span></div>
+      </div>
+    </div>
+
+    <div style="flex:1 1 300px;min-width:280px;display:flex;flex-direction:column;gap:10px;">
+      <div style="background:#ecfeff;border:1px solid #a5f3fc;border-radius:10px;padding:12px;">
+        <div style="font-weight:700;font-size:14px;color:#0e7490;">main.py — 训练入口与装配</div>
+        <div style="font-size:13px;margin-top:4px;line-height:1.6;color:#334155;">run_ppo() 超参定义；create_envs() 建并行环境与 wrapper；实例化 Agent、Adam、PPO；调用 ppo.learn()；可选保存/评估模型</div>
+      </div>
+      <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:12px;">
+        <div style="font-weight:700;font-size:14px;color:#6d28d9;">agent.py — Actor-Critic 网络</div>
+        <div style="font-size:13px;margin-top:4px;line-height:1.6;color:#334155;">BaseAgent 抽象接口；DiscreteAgent（Categorical）与 ContinuousAgent（Normal + 可学习 logstd，支持 RPO）；正交初始化 layer_init</div>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px;">
+        <div style="font-weight:700;font-size:14px;color:#b45309;">ppo.py — PPO 算法主体</div>
+        <div style="font-size:13px;margin-top:4px;line-height:1.6;color:#334155;">PPO.learn 主循环；collect_rollouts 采样；compute_advantages 实现 GAE；update_policy 裁剪目标更新；PPOLogger 与线性学习率调度</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 第二部分：训练循环 ============ -->
+  <h2 style="font-size:16px;margin:24px 0 4px;border-left:4px solid #2563eb;padding-left:8px;">二、PPO 训练主循环（learn 方法内部，示意）</h2>
+  <p style="font-size:13px;color:#64748b;margin:0 0 12px;">外层重复 num_policy_updates 次；每次「采集一批 → 算优势 → 多轮小批量更新」</p>
+
+  <div style="border:2px dashed #94a3b8;border-radius:12px;padding:16px;background:#fff;position:relative;">
+    <div style="position:absolute;top:-11px;left:16px;background:#fff;padding:0 8px;font-size:12px;color:#64748b;font-weight:700;">单次 policy update（ppo.py）</div>
+
+    <!-- 步骤1 -->
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">① collect_rollouts() — 用旧策略 π_old 采集</div>
+      <div style="font-size:13px;color:#334155;margin-top:4px;line-height:1.6;">
+        当前策略与 <b>num_envs</b> 个并行环境交互 <b>num_rollout_steps</b> 步（共 batch_size 条样本）；
+        每步保存 observation、action、旧 log_prob、reward、value；termination 与 truncation 区分处理，后者仍 bootstrap
+      </div>
+    </div>
+
+    <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓</div>
+
+    <!-- 步骤2 -->
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">② compute_advantages() — GAE 广义优势估计</div>
+      <div style="font-size:13px;color:#334155;margin-top:4px;line-height:1.6;">
+        先用 critic 估计末状态 next_value 做 bootstrap；再按时间反向递推：
+        TD 误差 δₜ = rₜ + γVₜ₊₁ − Vₜ；优势 Aₜ = δₜ + γλ·Aₜ₊₁；
+        回报目标 returns = Aₜ + Vₜ。随后把 (steps × envs) 张量展平成一个大 batch
+      </div>
+    </div>
+
+    <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓</div>
+
+    <!-- 步骤3 内层 -->
+    <div style="border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#b45309;font-size:14px;">③ update_policy() — 多轮小批量梯度更新</div>
+      <div style="font-size:12px;color:#92400e;margin:2px 0 8px;">内层循环：update_epochs 轮 × 每轮随机切分 num_minibatches 个小批量</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <div style="flex:1 1 150px;min-width:140px;background:#fff;border:1px solid #fcd34d;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.55;">
+          <b>重算量</b><br>新策略 log_prob、entropy、新 value；概率比 r = exp(logp_new − logp_old)
+        </div>
+        <div style="flex:1 1 150px;min-width:140px;background:#fff;border:1px solid #fcd34d;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.55;">
+          <b>策略损失</b><br>−min(r·A, clip(r,1−ε,1+ε)·A) 的均值，限制策略单步漂移
+        </div>
+        <div style="flex:1 1 150px;min-width:140px;background:#fff;border:1px solid #fcd34d;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.55;">
+          <b>价值损失</b><br>新 value 与 returns 的 MSE，可选同样式裁剪；另加熵奖励鼓励探索
+        </div>
+        <div style="flex:1 1 150px;min-width:140px;background:#fff;border:1px solid #fcd34d;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.55;">
+          <b>稳定手段</b><br>优势归一化、梯度裁剪 max_grad_norm、Adam；approx KL 超 target_kl 则提前结束
+        </div>
+      </div>
+    </div>
+
+    <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓</div>
+
+    <!-- 步骤4 -->
+    <div style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:10px 14px;font-size:13.5px;color:#334155;">
+      ④ LinearLRSchedule 线性退火学习率；PPOLogger 记录 return、各项 loss、KL、clip 比例、explained variance
+    </div>
+  </div>
+
+  <!-- 回环 -->
+  <div style="display:flex;align-items:center;gap:10px;margin-top:10px;">
+    <div style="flex:0 0 auto;border:2px solid #2563eb;border-radius:999px;padding:6px 16px;background:#eff6ff;font-size:13px;font-weight:700;color:#1d4ed8;">↺ 回到 ①，用更新后的策略采集下一批</div>
+    <div style="font-size:12.5px;color:#64748b;">直到累计环境步数达到 total_timesteps，learn 返回训练好的 agent</div>
+  </div>
+
+  <!-- 数据流小图例 -->
+  <div style="margin-top:18px;display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:#475569;">
+    <span><span style="display:inline-block;width:12px;height:12px;background:#ecfeff;border:1px solid #a5f3fc;border-radius:3px;vertical-align:middle;"></span> 采样与优势计算（环境交互，无梯度）</span>
+    <span><span style="display:inline-block;width:12px;height:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:3px;vertical-align:middle;"></span> 梯度更新（反向传播）</span>
+    <span><span style="display:inline-block;width:12px;height:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;vertical-align:middle;"></span> 调度与日志</span>
+  </div>
+</div>
+</html>

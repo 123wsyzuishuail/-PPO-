@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
-
+#abc是Abstract Base Class的缩写，表示抽象基类。它提供了一种机制来定义接口，
+# 并且不能被实例化。通过继承ABC类并使用@abstractmethod装饰器，可以创建抽象方法，这些方法必须在子类中实现。（ABC 和 @abstractmethod 就当老板，给下属定规矩。）
+# abc 就是 Python 自带的“定规矩”工具，强制子类必须实现某些方法，防止忘写
 import numpy as np
 import torch
 import torch.nn as nn

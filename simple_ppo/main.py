@@ -8,6 +8,7 @@ import numpy as np
 import torch
 import torch.optim as optim
 from func_to_script import script
+#这个库是一个轻量级工具，用来把一个普通的 Python 函数直接变成一个可以在命令行运行的小脚本，目的就是省去手写 argparse 的麻烦
 
 from agent import ContinuousAgent, DiscreteAgent
 from ppo import PPO, PPOLogger
@@ -189,13 +190,19 @@ def run_ppo(
     This function sets up the environment, creates the PPO agent, and runs the training process.
     It handles both discrete and continuous action spaces, and includes options for
     various PPO algorithm parameters and training configurations.
-
+    运行PPO（近端策略优化）算法的主函数。
+    
+    该函数用于初始化环境、创建PPO智能体并启动训练流程。支持离散与连续动作空间，同时提供各类PPO算法参数以及训练配置项。
     Args:
         # Environment parameters
         env_id (str): Identifier for the Gymnasium environment to use.
+        要使用的Gymnasium环境标识符。Gymnasium:强化学习领域的一个环境接口标准，也是 OpenAI Gym 的官方继任者。它本身不是一个算法库，而是定义了智能体与环境交互的“规矩”，让不同的算法（如 PPO、SAC）能通用地跑在各种环境上。
+        
         env_is_discrete (bool): Whether the environment has a discrete action space.
         num_envs (int): Number of parallel environments to run.
-
+        环境是否具备离散动作空间。
+        num_envs (int)：要运行的并行环境数量。
+        
         # Core training parameters
         total_timesteps (int): Total number of timesteps to run the training for. This is the number of interactions with the environment
         num_rollout_steps (int): Number of steps to run in each environment per rollout.
