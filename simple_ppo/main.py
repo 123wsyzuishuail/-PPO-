@@ -14,28 +14,30 @@ from agent import ContinuousAgent, DiscreteAgent
 from ppo import PPO, PPOLogger
 
 
-def set_seed(seed, torch_deterministic=True):
+def set_seed(seed, torch_deterministic=True):#冻结随机种子
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = torch_deterministic
 
 
-def make_discrete_env(env_id, idx, capture_video, run_name):
+def make_discrete_env(env_id, idx, capture_video, run_name):#建立离散环境
     def create_configured_env():
-        if capture_video and idx == 0:
+        if capture_video and idx == 0:#只在第一个环境中捕获视频，避免重复录制
             env = gym.make(env_id, render_mode="rgb_array")
             env = gym.wrappers.RecordVideo(env, f"videos/{run_name}")
         else:
             env = gym.make(env_id)
 
-        env = gym.wrappers.RecordEpisodeStatistics(env)
+        env = gym.wrappers.RecordEpisodeStatistics(env)#用 RecordEpisodeStatistics 
+        # 包装器包裹环境，用于记录每回合（episode）的回报、长度等统计信息，通常存放在 info["episode"] 中。
+        # r：本回合累计奖励（return）l：本回合步数（length）t：本回合耗时（time，秒）
         return env
 
     return create_configured_env
 
 
-def make_continuous_env(env_id, idx, capture_video, run_name, gamma):
+def make_continuous_env(env_id, idx, capture_video, run_name, gamma):#建立连续环境
     def create_configured_env():
         if capture_video and idx == 0:
             env = gym.make(env_id, render_mode="rgb_array")
@@ -69,16 +71,16 @@ def _get_normalize_obs_wrapper(envs, env_num=0):
     )
 
 
-def create_envs(env_id, num_envs, env_is_discrete, capture_video, run_name, gamma):
+def create_envs(env_id, num_envs, env_is_discrete, capture_video, run_name, gamma):#创建环境
     if env_is_discrete:
-        envs = gym.vector.SyncVectorEnv(
+        envs = gym.vector.SyncVectorEnv(#同步向量化环境，允许同时运行多个环境实例
             [
                 make_discrete_env(env_id, i, capture_video, run_name)
                 for i in range(num_envs)
             ],
         )
         assert isinstance(
-            envs.single_action_space, gym.spaces.Discrete
+            envs.single_action_space, gym.spaces.Discrete#环境单动作空间，对于离散的就是discrete，连续的就是box
         ), "only discrete action space is supported"
     else:
         envs = gym.vector.SyncVectorEnv(
@@ -106,7 +108,8 @@ def load_and_evaluate_model(
     gamma,
     capture_video,
 ):
-    # Run simple evaluation to demonstrate how to load and use a trained model
+    """加载一个已经训练好的模型（通常是你之前训练存盘的 .pt 权重），创建一个全新的独立环境，让模型在里面跑 10 局，并打印出每一局的得分，以此来验证这个模型到底学得怎么样"""
+    # Run simple evaluation to demonstrate how to load and use a trained model 运行简单评估，演示如何加载并使用训练好的模型
     eval_episodes = 10
     eval_envs = create_envs(
         env_id=env_id,
@@ -199,44 +202,63 @@ def run_ppo(
         要使用的Gymnasium环境标识符。Gymnasium:强化学习领域的一个环境接口标准，也是 OpenAI Gym 的官方继任者。它本身不是一个算法库，而是定义了智能体与环境交互的“规矩”，让不同的算法（如 PPO、SAC）能通用地跑在各种环境上。
         
         env_is_discrete (bool): Whether the environment has a discrete action space.
-        num_envs (int): Number of parallel environments to run.
         环境是否具备离散动作空间。
+        num_envs (int): Number of parallel environments to run.
         num_envs (int)：要运行的并行环境数量。
         
         # Core training parameters
         total_timesteps (int): Total number of timesteps to run the training for. This is the number of interactions with the environment
+        训练运行的总时间步长。即与环境交互的总次数
         num_rollout_steps (int): Number of steps to run in each environment per rollout.
+        境每次采样运行的步数。
         update_epochs (int): Number of epochs to update the policy for each rollout.
+        用于更新策略的迭代轮数。
         num_minibatches (int): Number of minibatches for each update.
+        每次更新所用的小批量数量。
 
         # Core PPO algorithm parameters
         learning_rate (float): Learning rate for the optimizer.
         gamma (float): Discount factor for future rewards.
+        未来奖励的折扣系数。
         gae_lambda (float): Lambda parameter for Generalized Advantage Estimation.
+        广义优势估计的λ参数。
         surrogate_clip_threshold (float): Clipping parameter for the surrogate objective.
+        替代目标的裁剪参数。
 
         # Loss function coefficients
         entropy_loss_coefficient (float): Coefficient for the entropy term in the loss.
+        损失函数中熵项的系数。
         value_function_loss_coefficient (float): Coefficient for the value function loss.
+        价值函数损失系数
 
         # Advanced PPO parameters
         normalize_advantages (bool): Whether to normalize advantages.
+        是否归一化优势
         clip_value_function_loss (bool): Whether to clip the value function loss.
+        是否裁剪价值函数损失
         max_grad_norm (float): Maximum norm for gradient clipping.
+        最大梯度范数
         target_kl (float): Target KL divergence for early stopping, if not None.
+        目标 KL 散度，用于提前停止。是衡量新策略和旧策略长得有多像的一个数学指标。
 
         # Learning rate schedule
         anneal_lr (bool): Whether to use learning rate annealing.
+        是否开启学习率衰减
 
         # Continuous action space specific
         rpo_alpha (float): Alpha parameter for Regularized Policy Optimization (continuous action spaces only).
+        正则化策略优化的Alpha参数（仅适用于连续动作空间）
 
         # Reproducibility and logging
         seed (int): Random seed for reproducibility.
         torch_deterministic (bool): Whether to use deterministic algorithms in PyTorch.
+        是否使用确定性算法
         capture_video (bool): Whether to capture and save videos of the agent's performance.
+        是否捕获并保存智能体性能的视频
         use_tensorboard (bool): Whether to use TensorBoard for logging.
+        是否使用 TensorBoard 进行日志记录
         save_model (bool): Whether to save the trained model to disk and validate this by running a simple evaluation.
+        是否将训练好的模型保存到磁盘，并通过运行简单评估来验证这一点。
     """
 
     if env_is_discrete and rpo_alpha is not None:
@@ -245,20 +267,24 @@ def run_ppo(
         )
 
     # Set up run name and logging
-    exp_name: str = os.path.basename(__file__)[: -len(".py")]
-    run_name = f"{env_id}__{exp_name}__{seed}__{int(time.time())}"
+    # 设置运行名称与日志记录
+    exp_name: str = os.path.basename(__file__)[: -len(".py")]#提取路径最底层的名字，然后进行字符串切片（从头开始截取，一直截取到倒数第 4 个字符之前。）
+    run_name = f"{env_id}__{exp_name}__{seed}__{int(time.time())}"#拼接字符串，制作实验标签
 
     set_seed(seed, torch_deterministic)
 
     # Set up device
+    # 设备设置
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Create environments
+    # 创建环境
     envs = create_envs(
         env_id, num_envs, env_is_discrete, capture_video, run_name, gamma
     )
 
     # Set up agent
+    #初始化智能体
     agent_class = (
         DiscreteAgent
         if env_is_discrete

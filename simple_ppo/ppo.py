@@ -108,10 +108,12 @@ class PPO:
     ):
         """
         Proximal Policy Optimization (PPO) algorithm implementation.
-
+        近端策略优化（PPO）算法实现。
+        
         This class implements the PPO algorithm, a policy gradient method for reinforcement learning.
         It's designed to be more stable and sample efficient compared to traditional policy gradient methods.
-
+        该类实现了 PPO 算法，这是一种用于强化学习的策略梯度方法。与传统的策略梯度方法相比，它具备更好的稳定性与样本效率。
+        
         Args:
             agent: The agent (policy/value network) to be trained.
             optimizer: The optimizer for updating the agent's parameters.
@@ -202,7 +204,8 @@ class PPO:
 
         This method runs the full training loop for the specified number of timesteps,
         collecting rollouts from the environment and updating the policy accordingly.
-
+        该方法会按指定的时间步长运行完整训练循环，从环境中收集轨迹样本，并据此更新策略。
+        
         Args:
             total_timesteps (int): The total number of environment timesteps to train for.
 
