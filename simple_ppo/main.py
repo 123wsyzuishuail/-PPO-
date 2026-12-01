@@ -60,8 +60,9 @@ def make_continuous_env(env_id, idx, capture_video, run_name, gamma):#建立连�
 
 def _get_normalize_obs_wrapper(envs, env_num=0):
     """Walk the wrapper chain of a SyncVectorEnv sub-environment to find
-    the NormalizeObservation wrapper and return it."""
-    env = envs.envs[env_num]
+    the NormalizeObservation wrapper and return it.遍历同步向量环境（SyncVectorEnv）子环境的包装器链，
+    找到观测值归一化包装器（NormalizeObservation）并将其返回。"""
+    env = envs.envs[env_num] #取出第 env_num 个子环境
     while env is not None:
         if isinstance(env, gym.wrappers.NormalizeObservation):
             return env
@@ -210,11 +211,25 @@ def run_ppo(
         total_timesteps (int): Total number of timesteps to run the training for. This is the number of interactions with the environment
         训练运行的总时间步长。即与环境交互的总次数
         num_rollout_steps (int): Number of steps to run in each environment per rollout.
-        境每次采样运行的步数。
+        环境每次采样运行的步数。（ 在一次"采样—更新"循环里，每个并行环境各跑多少步，然后停下来做一次 PPO 更新。）
         update_epochs (int): Number of epochs to update the policy for each rollout.
         用于更新策略的迭代轮数。
         num_minibatches (int): Number of minibatches for each update.
         每次更新所用的小批量数量。
+        total_timesteps                          ← 最外层：整个训练的总采样预算
+│
+├─ 外层循环：iteration（每次做一轮 rollout + update）
+│   │   每轮采样量 = num_envs × num_rollout_steps
+│   │
+│   ├─ Rollout 阶段：跑 num_rollout_steps 步（每个环境）
+│   │   收集 num_envs × num_rollout_steps 条数据 → buffer
+│   │
+│   └─ Update 阶段：
+│       └─ 中层循环：epoch ∈ [1, update_epochs]      ← 同一批数据复用几轮
+│           └─ 内层循环：minibatch ∈ [1, num_minibatches]  ← 每轮切成几批
+│               └─ 一次 loss.backward() + optimizer.step()
+│
+└─ 循环直到累计采样步数 ≥ total_timesteps
 
         # Core PPO algorithm parameters
         learning_rate (float): Learning rate for the optimizer.

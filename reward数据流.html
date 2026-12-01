@@ -1,0 +1,72 @@
+<html style="margin:0;padding:0;">
+<title>reward 在项目中的完整数据流</title>
+<div style="width:100%;box-sizing:border-box;padding:24px;background:#f8fafc;font-family:'Segoe UI','Microsoft YaHei',sans-serif;color:#1e293b;">
+
+  <h1 style="margin:0 0 4px;font-size:22px;">reward 数据流追踪（main.py / ppo.py）</h1>
+  <p style="margin:0 0 20px;font-size:14px;color:#64748b;">关键认知：reward 不直接出现在 loss 公式里，而是经 GAE 加工成 advantage 和 returns 后间接起作用</p>
+
+  <!-- 阶段1 -->
+  <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+    <div style="font-weight:700;color:#0e7490;font-size:14px;">① 产生：环境 step 返回 reward（ppo.py L354）</div>
+    <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">
+      奖励由环境内部计算，算法不负责定义：CartPole 每存活一步返回 1.0；向量化环境返回的是长度 num_envs 的数组。
+      连续环境在到达这里之前，先经过 main.py 的 NormalizeReward（L54）归一化与 TransformReward（L55）裁剪
+    </div>
+  </div>
+
+  <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓</div>
+
+  <!-- 阶段2 -->
+  <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+    <div style="font-weight:700;color:#0e7490;font-size:14px;">② 存储：写入预分配张量（ppo.py L358）</div>
+    <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">
+      <code>rewards[step] = torch.as_tensor(reward).view(-1)</code>；rewards 形状 (num_rollout_steps, num_envs)，
+      由 _initialize_storage（L429）提前建好，逐步填满
+    </div>
+  </div>
+
+  <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓</div>
+
+  <!-- 阶段3 -->
+  <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+    <div style="font-weight:700;color:#0e7490;font-size:14px;">③ 加工：compute_advantages 把 reward 变成两样东西（ppo.py L380 → L446）</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+      <div style="flex:1 1 200px;min-width:190px;background:#fff;border:1px solid #67e8f9;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.6;">
+        <b>TD 误差 δ（L513）</b><br>δ = rewards[t] + γ·Vₜ₊₁ − Vₜ<br>reward 在这里第一次参与数学计算
+      </div>
+      <div style="flex:1 1 200px;min-width:190px;background:#fff;border:1px solid #67e8f9;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.6;">
+        <b>GAE 累积（L523）</b><br>Aₜ = δ + γλ·Aₜ₊₁<br>得到优势 advantage
+      </div>
+      <div style="flex:1 1 200px;min-width:190px;background:#fff;border:1px solid #67e8f9;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.6;">
+        <b>回报目标（L536）</b><br>returns = advantages + values<br>critic 的学习目标
+      </div>
+    </div>
+  </div>
+
+  <div style="text-align:center;font-size:18px;color:#94a3b8;line-height:1;margin:6px 0;">↓ flatten 后进入更新阶段</div>
+
+  <!-- 阶段4 分叉 -->
+  <div style="display:flex;flex-wrap:wrap;gap:12px;">
+    <div style="flex:1 1 260px;min-width:240px;border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#b45309;font-size:14px;">④a advantage → 策略损失</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">
+        优势作为权重进入 clip 目标：r·A 与 clip(r)·A 取 min（L768、L792），
+        决定 actor 提高还是压低动作概率
+      </div>
+    </div>
+    <div style="flex:1 1 260px;min-width:240px;border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#b45309;font-size:14px;">④b returns → 价值损失</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">
+        critic 预测值与 returns 算平方误差（L836、L852），
+        训练 critic 更准确地估计未来回报
+      </div>
+    </div>
+  </div>
+
+  <!-- 支线 -->
+  <div style="margin-top:14px;border:1px dashed #94a3b8;background:#fff;border-radius:10px;padding:10px 14px;font-size:13px;color:#475569;line-height:1.6;">
+    支线（仅用于日志，不参与训练）：RecordEpisodeStatistics（main.py L32）把一整局的 reward 累加成 episodic return，
+    回合结束时在 info["episode"]["r"] 里取出打印（main.py L156、ppo.py L371），就是你训练时看到的每条得分
+  </div>
+</div>
+</html>

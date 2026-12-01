@@ -1,0 +1,74 @@
+<html style="margin:0;padding:0;">
+<title>ppo.py 阅读地图</title>
+<div style="width:100%;box-sizing:border-box;padding:24px;background:#f8fafc;font-family:'Segoe UI','Microsoft YaHei',sans-serif;color:#1e293b;">
+
+  <h1 style="margin:0 0 4px;font-size:22px;">ppo.py 阅读地图（872 行）</h1>
+  <p style="margin:0 0 20px;font-size:14px;color:#64748b;">文件含 3 个类：两个辅助类 + 一个核心 PPO 类；建议按调用链读，而不是从头顺序读</p>
+
+  <!-- 文件结构 -->
+  <h2 style="font-size:16px;margin:0 0 12px;border-left:4px solid #2563eb;padding-left:8px;">一、文件结构与行号索引</h2>
+  <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px;">
+    <div style="flex:1 1 200px;min-width:200px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+      <div style="font-weight:700;font-size:14px;color:#475569;margin-bottom:6px;">辅助类（可最后看）</div>
+      <div style="font-size:13px;line-height:1.8;font-family:Consolas,monospace;">
+        <div><b>LinearLRSchedule</b> L9–24</div>
+        <div style="color:#64748b;padding-left:10px;">线性学习率退火</div>
+        <div><b>PPOLogger</b> L27–84</div>
+        <div style="color:#64748b;padding-left:10px;">打印/TensorBoard 日志</div>
+      </div>
+    </div>
+    <div style="flex:2 1 340px;min-width:300px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+      <div style="font-weight:700;font-size:14px;color:#b45309;margin-bottom:6px;">核心类 PPO（L87–872），方法分三组</div>
+      <div style="font-size:12.5px;line-height:1.8;font-family:Consolas,monospace;">
+        <span style="color:#0f766e;">骨架：</span>__init__ L88 · create_lr_scheduler L198 · learn L201 · _initialize_environment L270<br>
+        <span style="color:#0e7490;">采样组：</span>collect_rollouts L292 · _initialize_storage L417 · compute_advantages L446 · _flatten_rollout_data L540<br>
+        <span style="color:#b45309;">更新组：</span>update_policy L567 · calculate_policy_gradient_loss L740 · calculate_value_function_loss L796
+      </div>
+    </div>
+  </div>
+
+  <!-- 阅读顺序 -->
+  <h2 style="font-size:16px;margin:24px 0 12px;border-left:4px solid #2563eb;padding-left:8px;">二、推荐阅读顺序（5 个阶段，沿调用链）</h2>
+
+  <div style="display:flex;flex-direction:column;gap:8px;">
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">阶段 1 · __init__（L167–196）</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">先认清状态量。重点看派生尺寸：batch_size = num_envs × rollout_steps（L174）、minibatch_size = batch_size // num_minibatches（L176）</div>
+    </div>
+    <div style="text-align:center;font-size:16px;color:#94a3b8;line-height:1;">↓</div>
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">阶段 2 · learn（L201–268）</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">仅约 30 行的主循环骨架，先建立全局：算更新次数 → 初始化环境 → 每轮 collect_rollouts → update_policy → 日志 → LR 退火</div>
+    </div>
+    <div style="text-align:center;font-size:16px;color:#94a3b8;line-height:1;">↓</div>
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">阶段 3 · collect_rollouts（L292–415）+ _initialize_storage（L417）</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">看数据怎么一条条存进预分配张量；注意 L343 用 no_grad 包住前向、L363 只认真 termination；末尾调 GAE 并 flatten</div>
+    </div>
+    <div style="text-align:center;font-size:16px;color:#94a3b8;line-height:1;">↓</div>
+    <div style="border:1px solid #a5f3fc;background:#ecfeff;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#0e7490;font-size:14px;">阶段 4 · compute_advantages（L446–538）— 数学最难，慢读</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">反向递推 GAE：δₜ 与 Aₜ 的逐行对应；episode_continues 在真终止处切断；returns = advantages + values（L536）</div>
+    </div>
+    <div style="text-align:center;font-size:16px;color:#94a3b8;line-height:1;">↓</div>
+    <div style="border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:12px 14px;">
+      <div style="font-weight:700;color:#b45309;font-size:14px;">阶段 5 · update_policy（L567–738）+ 两个损失（L740、L796）</div>
+      <div style="font-size:13px;color:#334155;margin-top:2px;line-height:1.6;">双层循环 epoch × minibatch；ratio = exp(log 差)；策略 clip 取 min、价值 clip 取 max；target_kl 在 epoch 级早停</div>
+    </div>
+  </div>
+
+  <!-- 张量形状 -->
+  <h2 style="font-size:16px;margin:24px 0 12px;border-left:4px solid #2563eb;padding-left:8px;">三、张量形状流水线（以 CartPole 默认：num_envs=4, rollout=128）</h2>
+  <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;font-size:12.5px;font-family:Consolas,monospace;line-height:1.9;">
+    <div>① 存储期（rollout × envs）：obs <b>(128, 4, 4)</b>；actions <b>(128, 4)</b>；logprob/reward/value/done <b>(128, 4)</b></div>
+    <div>② batch_size = 4×128 = <b>512</b>；minibatch_size = 512÷4 = <b>128</b></div>
+    <div>③ flatten 后：obs <b>(512, 4)</b>；其余全部 <b>(512,)</b></div>
+    <div>④ 内层：update_epochs=4 轮 × num_minibatches=4 个，每个小批量 <b>128 条</b>，共 16 次梯度更新/每轮大循环</div>
+  </div>
+
+  <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:#475569;">
+    <span><span style="display:inline-block;width:12px;height:12px;background:#ecfeff;border:1px solid #a5f3fc;border-radius:3px;vertical-align:middle;"></span> 采样/GAE（no_grad，环境交互）</span>
+    <span><span style="display:inline-block;width:12px;height:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:3px;vertical-align:middle;"></span> 梯度更新（保留计算图）</span>
+  </div>
+</div>
+</html>

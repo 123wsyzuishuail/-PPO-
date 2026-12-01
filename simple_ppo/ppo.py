@@ -120,13 +120,16 @@ class PPO:
             envs: The vectorized environment(s) to train on.
 
             # Core PPO parameters
-            num_rollout_steps (int): Number of steps to run for each environment per update.
+            num_rollout_steps (int): Number of steps to run for each environment per update.（每次rollout的步数）
+            Rollout 就是"用当前策略在环境里跑一段，收集一批交互数据"的过程——即让智能体按当前策略采样轨迹，
+            把 (s, a, r, s', done, ...) 存起来，供后续学习使用。
             gamma (float): Discount factor for future rewards.
             gae_lambda (float): Lambda parameter for Generalized Advantage Estimation.
-            surrogate_clip_threshold (float): Clipping parameter for the surrogate objective.
-            entropy_loss_coefficient (float): Coefficient for the entropy term in the loss.
-            value_function_loss_coefficient (float): Coefficient for the value function loss.
-            max_grad_norm (float): Maximum norm for gradient clipping.
+            surrogate_clip_threshold (float): Clipping parameter for the surrogate objective.替代目标的裁剪参数
+            entropy_loss_coefficient (float): Coefficient for the entropy term in the loss.损失函数中熵项的系数
+            value_function_loss_coefficient (float): Coefficient for the value function loss.价值函数损失的系数
+            max_grad_norm (float): Maximum norm for gradient clipping.梯度裁剪的最大范数，全局 L2 范数是一个标量，
+            它不"逐个参数"限制，而是限制整个梯度向量的"总长度"；然后通过"等比缩放"让所有参数共享同一个缩放因子，间接实现"每个参数的更新都不会太大"
 
             # Training process parameters
             update_epochs (int): Number of epochs to update the policy for each rollout.
@@ -145,12 +148,15 @@ class PPO:
         The PPO algorithm works by collecting a batch of data from the environment,
         then performing multiple epochs of optimization on this data. It uses a surrogate
         objective function and a value function, both clipped to prevent too large policy updates.
+        PPO算法的工作方式是先从环境中采集一批数据，随后基于这批数据执行多轮优化。该算法使用替代目标函数与价值函数，二者均做截断处理，避免策略更新幅度过大
 
         KL Divergence Approach:
         This implementation uses a fixed KL divergence threshold (`target_kl`) for early stopping.
         If `target_kl` is set (not None), the policy update will stop early if the approximate
         KL divergence exceeds this threshold. This acts as a safeguard against too large policy
         updates, helping to maintain the trust region.
+        KL散度方法：该实现采用固定的KL散度阈值（`target_kl`）来做早停。如果设置了`target_kl`（不为None），当近似KL散度超过该阈值时，策略更新将提前终止。这一机制用于防止策略更新幅度过大，有助于维持信任域。
+        （target_kl 是早停阈值：每个 epoch 里，每更新一个 minibatch 就重算一次新旧策略的 KL；一旦 approx_kl > 1.5 × target_kl，就立刻停止本 epoch 剩余的更新。）
 
         - If `target_kl` is None, no early stopping based on KL divergence is performed.
         - A smaller `target_kl` (e.g., 0.01) results in more conservative updates, potentially
@@ -159,10 +165,13 @@ class PPO:
           leading to faster but possibly less stable learning.
         - Common values for `target_kl` range between 0.01 and 0.05. The original paper (https://arxiv.org/abs/1707.06347)
           settled on a target range of (0.003 to 0.03)
+        较小的 target_kl（例如 0.01）会产生更保守的更新，可能带来更稳定但更缓慢的学习过程。
+        较大的 target_kl（例如 0.05）允许更大幅度的策略更新，可能加快学习速度，但稳定性会有所下降。
 
         The optimal `target_kl` can depend on the specific environment and problem. It's often
         beneficial to monitor the KL divergence during training and adjust `target_kl` based on
         the stability and speed of learning.
+        较小的 target_kl（例如 0.01）会产生更保守的更新，可能带来更稳定但更缓慢的学习过程。较大的 target_kl（例如 0.05）允许更大幅度的策略更新，可能加快学习速度，但稳定性会有所下降。
         """
         self.agent = agent
         self.envs = envs
@@ -171,9 +180,9 @@ class PPO:
 
         self.num_rollout_steps = num_rollout_steps
         self.num_envs = envs.num_envs
-        self.batch_size = self.num_envs * num_rollout_steps
-        self.num_minibatches = num_minibatches
-        self.minibatch_size = self.batch_size // num_minibatches
+        self.batch_size = self.num_envs * num_rollout_steps#一次rollout收集的总样本数 = 并行环境数 × 每个环境的步数
+        self.num_minibatches = num_minibatches#每次更新的小批量数量
+        self.minibatch_size = self.batch_size // num_minibatches#每个minibatch的样本数 = 总样本数 ÷ 小批量数量
 
         self.gamma = gamma
         self.gae_lambda = gae_lambda
@@ -186,10 +195,10 @@ class PPO:
         self.clip_value_function_loss = clip_value_function_loss
         self.target_kl = target_kl
 
-        self.device = next(agent.parameters()).device
+        self.device = next(agent.parameters()).device#从 agent 的模型参数里"问出"它当前在哪个设备上（CPU 还是 GPU），存到 self.device，供后续创建张量时用
 
         self.anneal_lr = anneal_lr
-        self.initial_lr = optimizer.param_groups[0]["lr"]
+        self.initial_lr = optimizer.param_groups[0]["lr"]#从优化器里读出"初始学习率"并存起来，供后面的学习率退火使用。
 
         self.lr_scheduler = None
         self._global_step = 0
@@ -198,7 +207,7 @@ class PPO:
     def create_lr_scheduler(self, num_policy_updates):
         return LinearLRSchedule(self.optimizer, self.initial_lr, num_policy_updates)
 
-    def learn(self, total_timesteps):
+    def learn(self, total_timesteps):#主循环骨架：算更新次数 → 初始化环境 → 每轮 collect_rollouts → update_policy → 日志 → LR 退火
         """
         Train the agent using the PPO algorithm.
 
@@ -208,23 +217,32 @@ class PPO:
         
         Args:
             total_timesteps (int): The total number of environment timesteps to train for.
-
+            total_timesteps (整数)：用于训练的环境总时间步数量
+            
         Returns:
             agent: The trained agent (policy/value network).
 
         Process:
             1. Initialize the learning rate scheduler if annealing is enabled.
+            如果启用退火机制，则初始化学习率调度器。
             2. Reset the environment to get initial observations.
+            重置环境以获取初始观测值。
             3. For each update iteration:
                 a. Collect rollouts from the environment.
+                从环境中收集样本轨迹。
                 b. Compute advantages and returns.
+                计算优势函数和回报。
                 c. Update the policy and value function multiple times on the collected data.
+                在收集的数据上多次更新策略和价值函数。
                 d. Log relevant metrics and training progress.
+                记录相关指标和训练进度。
             4. Return the trained agent.
+                返回训练好的智能体
 
         Notes:
             - The actual number of environment steps may be slightly less than `total_timesteps`
               due to the integer division when calculating the number of updates.
+              由于计算更新次数时使用了整数除法，实际的环境步数可能会略少于`total_timesteps`。
             - Early stopping based on KL divergence may occur if `target_kl` is set.
         """
         num_policy_updates = total_timesteps // (self.num_rollout_steps * self.num_envs)
@@ -235,6 +253,7 @@ class PPO:
         next_observation, is_next_observation_terminal = self._initialize_environment()
 
         # Initialize logging variables
+        #初始化日志变量
         self._global_step = 0
 
         for update in range(num_policy_updates):
@@ -272,19 +291,23 @@ class PPO:
         Initialize the environment for the start of training, resets the vectorized environments
         to their initial states and prepares the initial observation and termination flag for the agent to begin
         interacting with the environment.
+        初始化训练开始所需的环境，将向量化环境重置为初始状态，并准备好初始观测值与终止标志，供智能体开始与环境进行交互。
 
         Returns:
             tuple: A tuple containing:
                 - initial_observation (torch.Tensor): The initial observation from the
                 environment
+                初始观测值
                 - is_initial_observation_terminal (torch.Tensor): A tensor of zeros
                 indicating that the initial state is not terminal.
+                一个全零张量，表示初始状态并非终止状态。
 
         Note:
             The method uses the seed set during the PPO initialization to ensure
             reproducibility of the environment's initial state across different runs.
+            该方法使用PPO初始化时设置的种子，以确保在不同运行过程中环境初始状态具备可复现性。
         """
-        initial_observation, _ = self.envs.reset(seed=self.seed)
+        initial_observation, _ = self.envs.reset(seed=self.seed)#reset返回两个值：初始观测值和一个info字典。这里我们只需要初始观测值，所以用 _ 忽略 info。
         initial_observation = torch.Tensor(initial_observation).to(self.device)
         is_initial_observation_terminal = torch.zeros(self.num_envs).to(self.device)
         return initial_observation, is_initial_observation_terminal
@@ -294,23 +317,28 @@ class PPO:
         Collect a set of rollout data by interacting with the environment. A rollout is a sequence of observations,
         actions, and rewards obtained by running the current policy in the environment. The collected data is crucial
         for the subsequent policy update step in the PPO algorithm.
+        通过与环境交互收集一组轨迹数据。一条轨迹是在环境中运行当前策略所得到的一系列观测值、动作以及奖励（s1, a1, r1,s2, a2, r2...）。收集到的数据对于PPO算法中后续的策略更新环节至关重要。
 
         This method performs multiple timesteps across all (parallel) environments, collecting data which
         will be used to update the policy.
+        该方法在所有（并行）环境中执行多个时间步，收集将用于更新策略的数据。
 
         The collected data represents a fixed number of timesteps (num_rollout_steps * num_envs)
         of interaction, which forms the basis for a single PPO update iteration. This may
         include partial trajectories from multiple episodes across the parallel environments.
+        收集到的数据对应固定数量的时间步（rollout步数 × 环境数量）交互过程，构成单次PPO更新迭代的基础。这些数据可能包含并行环境中多个回合的部分轨迹。
 
         The method uses the current policy to select actions, executes these actions in the
         environment, and stores the resulting observations, rewards, and other relevant
         information. It also computes advantages and returns using Generalized Advantage
         Estimation (GAE), which are crucial for the PPO algorithm.
+        该方法利用当前策略选取动作，在环境中执行这些动作，并存储得到的观测值、奖励以及其他相关信息。
+        同时它会采用广义优势估计（GAE）计算优势值与回报值，这两项数值对于PPO算法至关重要。
 
         Args:
-            next_observation (torch.Tensor): The starting observation for this rollout.
+            next_observation (torch.Tensor): The starting observation for this rollout.本次rollout的初始观测值
             is_next_observation_terminal (torch.Tensor): Boolean tensor indicating whether
-                the starting state is terminal.
+                the starting state is terminal.布尔张量，用于指示起始状态是否为终止状态。
 
         Returns:
             tuple: A tuple containing:
@@ -325,6 +353,7 @@ class PPO:
 
         Note:
             This method updates the global step during the rollout collection process.
+            该方法在轨迹采样收集过程中更新全局步数。
         """
         (
             collected_observations,
@@ -351,15 +380,18 @@ class PPO:
             action_log_probabilities[step] = logprob
 
             # Execute the environment and store the data
+            # 执行环境并存储数据
             next_observation, reward, terminations, truncations, infos = self.envs.step(
-                action.cpu().numpy()
+                action.cpu().numpy()#NumPy 只能操作 CPU 内存里的数据，GPU 张量无法直接转 NumPy。
             )
             self._global_step += self.num_envs
             rewards[step] = torch.as_tensor(reward, device=self.device).view(-1)
 
             # Track only true terminations for GAE bootstrapping.
+            # 仅跟踪GAE引导过程中的真实终止事件。
             # Truncated episodes (e.g. time limits) should still bootstrap
             # the value of the next state, since the episode didn't truly end.
+            # 截断的片段（例如受时长限制的情况）仍应对下一状态的值进行自举计算，因为该片段并未真正终止
             is_next_observation_terminal = torch.as_tensor(
                 terminations, dtype=torch.float32, device=self.device
             )
@@ -371,7 +403,9 @@ class PPO:
             self.logger.log_rollout_step(infos, self._global_step)
 
         # Estimate the value of the next state (the state after the last collected step) using the current policy
+        # 使用当前策略估计下一状态的值（即最后一个采集步骤之后的状态）
         # This value will be used in the GAE calculation to compute advantages
+        # 该值将用于GAE计算，以估算优势值
         with torch.no_grad():
             next_value = self.agent.estimate_value_from_observation(
                 next_observation
@@ -414,15 +448,15 @@ class PPO:
             is_next_observation_terminal,
         )
 
-    def _initialize_storage(self):
+    def _initialize_storage(self):#PPO 的 rollout buffer 初始化
         collected_observations = torch.zeros(
             (self.num_rollout_steps, self.num_envs)
             + self.envs.single_observation_space.shape
-        ).to(self.device)
+        ).to(self.device)#[num_rollout_steps, num_envs, single_obs_shape]是元组拼接
         actions = torch.zeros(
             (self.num_rollout_steps, self.num_envs)
             + self.envs.single_action_space.shape
-        ).to(self.device)
+        ).to(self.device)#[num_rollout_steps, num_envs, single_action_shape]是元组拼接
         action_log_probabilities = torch.zeros(
             (self.num_rollout_steps, self.num_envs)
         ).to(self.device)
@@ -456,10 +490,14 @@ class PPO:
         measures how much better an action is compared to the average action for a given observation.
         This helps reduce variance in gradient estimates while maintaining a tolerable level of bias
         for policy gradient methods.
+        使用广义优势估计（GAE）计算优势值。优势函数衡量在给定观测状态下，
+        某个动作相较于平均动作的优劣程度。这有助于降低策略梯度方法中梯度估计的方差，同时将偏差维持在可接受范围内。
 
         This method implements GAE, which provides a good trade-off between bias and
         variance in advantage estimation. GAE uses a weighted average of n-step
         returns to compute the advantage, controlled by the lambda parameter.
+        该方法实现了GAE，它在优势估计中提供了偏差与方差之间的良好权衡。GAE使用n步回报的加权平均来计算优势值，
+        由lambda参数控制。
 
         The GAE is computed as: A_t = δ_t + (γλ)δ_{t+1} + (γλ)^2δ_{t+2} + ...
         where δ_t = r_t + γV(s_{t+1}) - V(s_t) is the TD error.
@@ -467,30 +505,36 @@ class PPO:
         Args:
             rewards (torch.Tensor): Tensor of shape (num_steps, num_envs) containing
                 the rewards for each step in the rollout.
+                形状为（步数，环境数量）的张量，包含轨迹中每一步对应的奖励值。
             values (torch.Tensor): Tensor of shape (num_steps, num_envs) containing
                 the value estimates for each state in the rollout.
+                形状为（步数，环境数量）的张量，包含轨迹中每个状态的价值估计。
             is_observation_terminal (torch.Tensor): Tensor of shape (num_steps, num_envs)
                 indicating whether each state is terminal.
+                形状为（步数，环境数量）的张量，指示每个状态是否为终止状态。
             next_value (torch.Tensor): The estimated value of the state following the
                 last state in the rollout.
+                轨迹中最后一个状态之后的状态的价值估计。
             is_next_observation_terminal (torch.Tensor): Whether the next state
                 (after the last in the rollout) is terminal.
+                轨迹中最后一个状态之后的状态是否为终止状态。
 
         Returns:
             tuple: A tuple containing:
                 - advantages (torch.Tensor): Tensor of shape (num_steps, num_envs)
                 containing the computed advantage estimates.
                 - returns (torch.Tensor): Tensor of shape (num_steps, num_envs)
-                containing the computed returns (sum of discounted rewards).
+                containing the computed returns (sum of discounted rewards).折扣回报和
 
         This implementation computes GAE iteratively in reverse order to efficiently
         handle multi-step advantages.
+        该实现以逆序迭代计算广义优势估计（GAE），从而高效处理多步优势值
 
         """
         # Initialize advantage estimates
         advantages = torch.zeros_like(rewards).to(self.device)
 
-        # Initialize the GAE accumulator
+        # Initialize the GAE accumulator初始化GAE累加器
         gae_running_value = 0
 
         # Accumulate the GAE values in reverse order, which allows us to efficiently
@@ -498,10 +542,12 @@ class PPO:
         for t in reversed(range(self.num_rollout_steps)):
             if t == self.num_rollout_steps - 1:
                 # For the last step, use the provided next_value and whether it is terminal
+                # 如果是最后一步，使用给定的next_value以及是否为终止状态的标识
                 episode_continues = 1.0 - is_next_observation_terminal
                 next_values = next_value
             else:
                 # For all other steps, use values and terminal flags from the next step
+                #对于所有其他步骤，请使用下一步中的数值和终端标志
                 episode_continues = 1.0 - is_observation_terminal[t + 1]
                 next_values = values[t + 1]
 
@@ -510,6 +556,7 @@ class PPO:
             # the expected value (current reward plus discounted next observation value)
             # and the estimated value of the current observation. It's a measure of
             # how "surprised" we are by the outcome of an action.
+            # 时序差分误差代表**预期值（当前奖励加上折扣后的下一观测值）**与当前观测的估计值之间的差值，用于衡量动作结果带来的“意外程度”。
             delta = (
                 rewards[t] + self.gamma * next_values * episode_continues - values[t]
             )
@@ -520,6 +567,9 @@ class PPO:
             # the immediate reward (high variance, unbiased) and using the
             # full return (low variance, biased). The λ parameter controls
             # this trade-off.
+            # 直观理解：广义优势估计（GAE）是时序差分误差的加权和，距离当前时刻越近的误差权重越高。
+            # 它在仅使用即时奖励（方差低、有偏）和使用完整回报（方差高、无偏）两种方式之间取得平衡，参数λ用来调控这一取舍关系。
+
             advantages[t] = gae_running_value = (
                 delta
                 + self.gamma * self.gae_lambda * episode_continues * gae_running_value
@@ -527,13 +577,15 @@ class PPO:
 
         # The return is the sum of the advantage (how much better the action was than expected)
         # and the value estimate (what we expected).
+        # 返回值为优势（该动作相比预期的优异程度）与价值估计值（我们的预期值）之和
         # Combining our value function estimate with the computed advantage gives
         # an estimate of the total return from each observation.
+        # 将我们的价值函数估计值与计算得到的优势函数相结合，即可得到每条观测样本对应的总回报估计值。
         # This works because:
         # 1. Advantage A(s,a) = Q(s,a) - V(s)
         # 2. Q(s,a) represents the expected return from taking action a in state s
         # 3. By adding V(s) back to A(s,a), we reconstruct an estimate of the full return
-        returns = advantages + values
+        returns = advantages + values#总回报估计值
 
         return advantages, returns
 
@@ -647,6 +699,7 @@ class PPO:
                 )
 
                 # Calculate the probability ratio for importance sampling
+                # 计算重要性采样的概率比
                 # This allows us to use old trajectories to estimate the new policy's performance
                 log_probability_ratio = (
                     current_policy_log_probs
